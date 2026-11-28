@@ -15,10 +15,11 @@
 
 import { useFetch, apiPut, invalidate } from '@/lib/api'
 import { useToast } from '@/hooks/use-toast'
-import { buildWhatsAppMessage, buildWhatsAppLink, WHATSAPP_TEMPLATES } from '@/lib/whatsapp-templates'
+import { buildWhatsAppMessage, buildWhatsAppLink, WHATSAPP_TEMPLATES, type WhatsAppTemplateType } from '@/lib/whatsapp-templates'
 import { shareWhatsAppPdf } from '@/lib/whatsapp'
 import { X, MessageCircle, CheckCircle2, CreditCard, Heart, Smartphone, Wrench, FileText, Undo2 } from 'lucide-react'
 import { useState, useEffect } from 'react'
+import { safeJsonParse } from '@/lib/utils'
 
 // Map WhatsApp template type → job status to sync.
 // When the user sends a "Device Received" or "In Progress" template, the
@@ -51,6 +52,11 @@ const ICON_MAP: Record<string, any> = {
   'fa-undo': Undo2,
 }
 
+const SERVICE_QUICK_ACTIONS: Array<{ type: 'quotation' | 'invoice'; title: string; desc: string; color: string }> = [
+  { type: 'quotation', title: 'Send Quotation', desc: 'Share estimate with parts + service fee', color: 'orange' },
+  { type: 'invoice', title: 'Share Service Invoice', desc: 'Final bill with item breakdown', color: 'purple' },
+]
+
 export function ServiceWhatsAppModal({ jobId, onClose }: Props) {
   const { toast } = useToast()
   const { data: job } = useFetch<any>(`/api/jobs/${jobId}`, undefined)
@@ -74,27 +80,31 @@ export function ServiceWhatsAppModal({ jobId, onClose }: Props) {
   const sendTemplate = async (type: typeof WHATSAPP_TEMPLATES[number]['type']) => {
     if (!mounted) return
 
-    // v13.7: 'Share Invoice' now uses the SAME unified share flow as the
-    // Invoices and Quotations panels (shareWhatsAppPdf):
+    const jobParts = safeJsonParse<any[]>(job?.partsUsedJson || job?.partsUsed, [])
+    const jobServiceCharge = Number(job?.serviceCharge || 0)
+    const jobPartsTotalSell = jobParts.reduce((s, p) => s + (Number(p?.sellPrice || p?.sellingPrice || p?.price || 0)) * (Number(p?.qty || 1)), 0)
+
+    // v13.7: 'Share Invoice' and 'Send Quotation' use the SAME unified share flow:
     //   1. PDF auto-downloads (doc-html engine, matches the preview)
     //   2. WhatsApp opens in the customer's chat with the respectful message
     //      pre-filled (Sir/Madam) + clipboard backup
     //   3. User attaches the just-downloaded PDF — the pre-filled text rides
     //      along as the document caption → customer gets PDF + text together.
     // (If the WhatsApp Cloud API IS configured, it's fully automatic.)
-    if (type === 'invoice') {
-      const jobTotal = Number(job.finalAmount) || Number(job.estimatedAmount) || 0
-      const paid = (Number(job.paidAmount) || 0) + (Number(job.advanceAmount) || 0)
+    if (type === 'invoice' || type === 'quotation') {
+      const isQuotation = type === 'quotation'
+      const jobTotal = isQuotation ? (jobServiceCharge + jobPartsTotalSell) : (Number(job.finalAmount) || Number(job.estimatedAmount) || 0)
+      const paid = isQuotation ? 0 : ((Number(job.paidAmount) || 0) + (Number(job.advanceAmount) || 0))
       await shareWhatsAppPdf({
         docId: job.id,
-        docType: 'service',
+        docType: isQuotation ? 'quotation' : 'service',
         docNumber: String(job.jobId || ''),
         customerName: String(job.customerName || 'Walk-in Customer'),
         customerPhone: String(job.customerMobile || ''),
         customerGender: String(job.customerGender || '') || undefined,
         grandTotal: jobTotal,
         amountDue: Math.max(0, jobTotal - paid),
-        notes: String(job.diagnosisNotes || job.notes || ''),
+        notes: isQuotation ? String(job.problemDesc || job.diagnosisNotes || '') : String(job.diagnosisNotes || job.notes || ''),
         toast,
         gstMode: 'non-gst',
       })
@@ -235,6 +245,36 @@ export function ServiceWhatsAppModal({ jobId, onClose }: Props) {
         </div>
 
         <div className="p-4 space-y-2.5 max-h-[60vh] overflow-y-auto">
+          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Quick Actions</p>
+          {SERVICE_QUICK_ACTIONS.map((action) => {
+            const iconMap: Record<string, any> = { orange: FileText, purple: FileText }
+            const IconComponent = iconMap[action.color] || FileText
+            const styleMap: Record<string, { bg: string; border: string; iconBg: string; hover: string; titleColor: string; descColor: string }> = {
+              orange: { bg: 'bg-orange-50', border: 'border-orange-200', iconBg: 'bg-orange-600', hover: 'hover:bg-orange-100 hover:border-orange-300', titleColor: 'text-slate-900', descColor: 'text-slate-600' },
+              purple: { bg: 'bg-purple-50', border: 'border-purple-200', iconBg: 'bg-purple-600', hover: 'hover:bg-purple-100 hover:border-purple-300', titleColor: 'text-slate-900', descColor: 'text-slate-600' },
+            }
+            const s = styleMap[action.color] || styleMap.orange
+            return (
+              <button
+                key={action.type}
+                onClick={() => sendTemplate(action.type)}
+                className={`w-full p-3.5 ${s.bg} border-2 ${s.border} ${s.hover} rounded-xl text-left flex items-center gap-3 transition-all duration-200 hover:shadow-md hover:scale-[1.02] active:scale-[0.98] group`}
+              >
+                <div className={`w-12 h-12 ${s.iconBg} rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm group-hover:shadow-md transition-shadow`}>
+                  <IconComponent className="w-5 h-5 text-white" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className={`font-bold text-sm ${s.titleColor} truncate`}>{action.title}</p>
+                  <p className={`text-xs ${s.descColor} mt-0.5 line-clamp-1`}>{action.desc}</p>
+                </div>
+                <div className="w-6 h-6 rounded-full bg-white border border-slate-200 flex items-center justify-center flex-shrink-0 group-hover:bg-slate-900 group-hover:border-slate-900 transition-colors">
+                  <span className="text-[10px] font-bold text-slate-600 group-hover:text-white">→</span>
+                </div>
+              </button>
+            )
+          })}
+          <div className="h-px bg-slate-200 my-1" />
+          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Messages</p>
           {WHATSAPP_TEMPLATES.map((t) => {
             const style = templateStyles[t.color] || templateStyles.blue
             const IconComponent = ICON_MAP[t.icon] || MessageCircle

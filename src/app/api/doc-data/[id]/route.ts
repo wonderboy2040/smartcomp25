@@ -179,7 +179,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         itemId: p.itemId,
         name: p.name || 'Part/Component',
         quantity: Number(p.quantity) || 1,
-        rate: Number(p.sellingPrice) || Number(p.price) || 0,
+        rate: Number(p.sellPrice || p.sellingPrice || p.price) || 0,
         gstApplicable: false,
         gstRate: 0,
       }))

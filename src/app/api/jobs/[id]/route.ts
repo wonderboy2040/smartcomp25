@@ -24,7 +24,7 @@ function normalizeParts(parts: any): ServicePart[] {
       name: String(p?.name || '').trim(),
       qty: Math.max(1, Number(p?.qty) || 1),
       costPrice: money(p?.costPrice),
-      sellPrice: money(p?.sellPrice ?? p?.price),
+      sellPrice: money(p?.sellPrice ?? p?.sellingPrice ?? p?.price),
       itemId: p?.itemId ? String(p.itemId) : '',
       sku: p?.sku ? String(p.sku) : '',
     }))
@@ -452,7 +452,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if (action === 'createQuotation') {
       const job = await getRow<any>('Jobs', id)
       if (!job) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-      const parts = normalizeParts(safeJsonParse<any[]>(job.partsUsedJson, []))
+      // Use body.partsUsed if provided (unsaved edits from the UI), else fall back to stored JSON
+      const parts = normalizeParts(safeJsonParse<any[]>(body?.partsUsed ?? job.partsUsedJson, []))
       const partsTotal = getPartsTotals(parts)
       const svcCharge = money(body?.serviceCharge ?? job?.serviceCharge ?? 0)
       const estimated = money(body?.estimatedAmount ?? job?.estimatedAmount ?? 0)
@@ -476,6 +477,29 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         status: 'Quotation',
         createdAt: new Date().toISOString(),
         validDays: Number(body?.validDays) || 7,
+        // Build itemsJson so the Quotations panel preview/PDF shows each line:
+        //   - one row per part (name, qty, sellPrice)
+        //   - optional service labor row when serviceCharge > 0
+        itemsJson: JSON.stringify([
+          ...parts.map((p) => ({
+            itemId: p.itemId,
+            name: p.name,
+            sku: p.sku || '',
+            quantity: p.qty,
+            rate: p.sellPrice,
+            gstApplicable: false,
+            gstRate: 0,
+          })),
+          ...(svcCharge > 0 ? [{
+            itemId: '',
+            name: `Service Labor: ${job.deviceType || 'Repair'} (${job.problemDesc || 'Service'})`,
+            sku: '',
+            quantity: 1,
+            rate: svcCharge,
+            gstApplicable: false,
+            gstRate: 0,
+          }] : []),
+        ]),
       }
       const saved = await createRow('Quotations', { ...quotation, quotationJson: JSON.stringify(quotation) })
       return NextResponse.json({ success: true, quotation: { ...quotation, id: saved.id }, quotationId: saved.id })

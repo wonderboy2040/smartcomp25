@@ -1164,7 +1164,7 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
           <Button variant="outline" onClick={async () => {
             try {
               setSaving(true)
-              const res = await apiPut(`/api/jobs/${job.id}`, { action: 'createQuotation', serviceCharge: Number(job.serviceCharge) || 0, estimatedAmount: Number(job.estimatedAmount) || 0 })
+              const res = await apiPut(`/api/jobs/${job.id}`, { action: 'createQuotation', serviceCharge: Number(serviceCharge) || 0, estimatedAmount: Number(finalAmount) || 0, partsUsed })
               toast({ title: 'Quotation created ✓', description: res.quotationId ? 'Opening preview...' : 'Check Quotations panel' })
               if (res.quotationId) {
                 // Small delay so the sheet syncs, then open quotation preview

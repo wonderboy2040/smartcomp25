@@ -199,7 +199,7 @@ export function respectfulGreeting(rawName: string | undefined | null, gender?: 
   const honorific = inferHonorific(rawName, gender)
   if (honorific) return `Respected ${honorific},`
   const name = String(rawName || '').trim()
-  if (!name || /^walk[- ]?in/i.test(name)) return 'Dear Customer,'
+  if (!name || /^walk[- ]?in/i.test(name)) return 'Respected Sir/Madam,'
   const firstName = name.split(/\s+/)[0]
-  return `Dear ${firstName},`
+  return `Respected ${firstName},`
 }

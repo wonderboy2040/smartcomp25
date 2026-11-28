@@ -35,7 +35,7 @@ export interface WhatsAppShopInfo {
   upiId?: string
 }
 
-export type WhatsAppTemplateType = 'received' | 'progress' | 'completed' | 'payment' | 'delivered' | 'invoice' | 'not-repaired'
+export type WhatsAppTemplateType = 'received' | 'progress' | 'completed' | 'payment' | 'delivered' | 'invoice' | 'not-repaired' | 'quotation'
 
 export const WHATSAPP_TEMPLATES: Array<{ type: WhatsAppTemplateType; title: string; desc: string; icon: string; color: string }> = [
   { type: 'received',  title: 'Device Received',    desc: 'Confirm with cost estimate', icon: 'fa-inbox',                color: 'blue'   },
@@ -54,11 +54,11 @@ function formatSafeDate(rawDate?: string): string {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
-/** v13.7: greeting with WhatsApp bold (*) markers on the honorific/name. */
+/** v13.7: greeting with WhatsApp bold (*) markers on the honorific/name.
+ *  ALWAYS starts with "Respected" — no "Dear" variants. */
 function boldGreeting(rawName?: string, gender?: string): string {
   const line = respectfulGreeting(rawName, gender)
-  // "Respected Sir," → "Respected *Sir*," | "Dear Ramesh," → "Dear *Ramesh*,"
-  return line.replace(/^(Respected|Dear) (.+),$/, '$1 *$2*,')
+  return line.replace(/^Respected (.+),$/, 'Respected *$1*,')
 }
 
 export function buildWhatsAppMessage(
@@ -99,6 +99,8 @@ export function buildWhatsAppMessage(
 
     case 'not-repaired':
       return `*${bn}*\n\n📦 *DEVICE RETURNED - SERVICE NOT DONE*\n\n${greeting}\n\nAs per your request, your device is being returned without repair.\n\n📋 *Job No:* ${job.id}\n📅 *Date:* ${jobDate}\n📱 *Device:* ${job.deviceType}${job.brandModel ? ' - ' + job.brandModel : ''}\n🔍 *Reported Issue:* ${job.problemDesc}\n${job.accessories ? `📦 *Accessories Returned:* ${job.accessories}\n` : ''}\n💰 *CHARGES:*\n${svc > 0 ? `🔧 Diagnosis/Inspection Fee: ₹${svc}\n` : '• No charges applied ✅\n'}${job.advanceAmount > 0 ? `💵 Advance Received: ₹${job.advanceAmount}\n${svc > 0 && job.advanceAmount >= svc ? '✅ Adjusted against inspection fee\n' : svc > 0 ? `💵 Balance Due: ₹${Math.max(0, svc - job.advanceAmount)}\n` : '💵 Refund Due: ₹' + job.advanceAmount + '\n'}` : ''}\n⚠️ *Please collect your device at your earliest convenience.*\n\n📞 *Contact:* ${shop.businessMobile || ''}\n📍 ${shop.businessAddress || ''}\n\nWe are always happy to help in the future. Thank you! 🙏`
+    default:
+      return `*${bn}*\n\n${greeting}\n\n📋 *Job No:* ${job.id}\n📱 *Device:* ${job.deviceType}${job.brandModel ? ' - ' + job.brandModel : ''}\n\nFor any queries, please contact us.\n\n📞 ${shop.businessMobile || ''}\n📍 ${shop.businessAddress || ''}\n\nThank you! 🙏`
   }
 }
 
