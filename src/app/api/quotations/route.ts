@@ -13,6 +13,7 @@ export async function GET(req: NextRequest) {
     const customerId = url.searchParams.get('customerId')
     const status = url.searchParams.get('status')
     const search = url.searchParams.get('search')
+    const jobId = url.searchParams.get('jobId')
     const limit = parseInt(url.searchParams.get('limit') || '200')
 
     const [quotationRows, customerRows] = await Promise.all([
@@ -26,6 +27,7 @@ export async function GET(req: NextRequest) {
     let quotations = quotationRows
     if (customerId) quotations = quotations.filter((q) => q.customerId === customerId)
     if (status) quotations = quotations.filter((q) => q.status === status)
+    if (jobId) quotations = quotations.filter((q) => q.jobId === jobId)
     if (search) {
       const s = search.toLowerCase()
       quotations = quotations.filter(

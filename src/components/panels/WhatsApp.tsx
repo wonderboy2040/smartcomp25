@@ -24,7 +24,7 @@ import { MessageSquare, Send, Users, Package, RefreshCw, MessageCircle, Check, C
 
 export function WhatsAppPanel() {
   const { toast } = useToast()
-  const [tab, setTab] = useState<'enquiries' | 'comparison' | 'recommend' | 'intelligence' | 'send'>('enquiries')
+  const [tab, setTab] = useState<'enquiries' | 'comparison' | 'recommend' | 'intelligence' | 'send' | 'analytics'>('enquiries')
   const [search] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [responseDialog, setResponseDialog] = useState<any | null>(null)
@@ -36,6 +36,7 @@ export function WhatsAppPanel() {
   const [importing, setImporting] = useState(false)
   const [linksDialog, setLinksDialog] = useState<{ suppliers: any[]; message: string } | null>(null)
   const [sentTracker, setSentTracker] = useState<Set<string>>(new Set())
+  const [sendingId, setSendingId] = useState<string | null>(null)
 
   const { data: enquiries, loading, refetch } = useFetch<any[]>('/api/enquiries?limit=200', undefined)
   const { data: rateComparison, loading: comparisonLoading } = useFetch<any>(
@@ -335,6 +336,7 @@ export function WhatsAppPanel() {
           { id: 'comparison', label: 'Rate Comparison', icon: Users },
           { id: 'recommend', label: 'Best Suppliers', icon: TrendingUp },
           { id: 'intelligence', label: 'AI Intelligence', icon: Brain },
+          { id: 'analytics', label: 'Analytics', icon: TrendingUp },
         ].map((t) => (
           <button
             key={t.id}
@@ -453,6 +455,7 @@ export function WhatsAppPanel() {
                     <Badge variant="outline" className={
                       e.status === 'rate_updated' ? 'bg-green-50 text-green-700 border-green-200 text-[9px]'
                       : e.status === 'responded' ? 'bg-blue-50 text-blue-700 border-blue-200 text-[9px]'
+                      : e.status === 'failed' ? 'bg-red-50 text-red-700 border-red-200 text-[9px]'
                       : 'bg-amber-50 text-amber-700 border-amber-200 text-[9px]'
                     } flex-shrink-0>
                       {String(e.status || 'sent').replace('_', ' ')}
@@ -463,10 +466,28 @@ export function WhatsAppPanel() {
                       {items.map((i: any) => i.name).join(', ')}
                     </p>
                     <Badge variant="outline" className="text-[9px] mt-0.5">{items.length} items</Badge>
+                    {e.lastSendError && <p className="text-[9px] text-red-500 mt-0.5 truncate" title={e.lastSendError}>Error: {e.lastSendError}</p>}
+                    {(e.retryCount || 0) > 0 && <Badge variant="outline" className="text-[8px] bg-slate-100 text-slate-600 border-slate-300 ml-1">Retried {e.retryCount}x</Badge>}
                   </div>
-                  <Button size="sm" variant="outline" onClick={() => handleOpenResponse(e)} className="w-full mt-2 h-9">
-                    {e.status === 'sent' ? 'Add Response' : 'View & Apply'}
-                  </Button>
+                  <div className="flex gap-1.5 mt-2">
+                    <Button size="sm" variant="outline" onClick={() => handleOpenResponse(e)} className="flex-1 h-8 text-[11px]">
+                      {e.status === 'sent' || e.status === 'failed' ? 'Add Response' : 'View & Apply'}
+                    </Button>
+                    {(e.status === 'sent' || e.status === 'failed') && (
+                      <Button size="sm" variant="ghost" onClick={async () => {
+                        setSendingId(e.id)
+                        try {
+                          const res = await apiPut(`/api/enquiries/${e.id}`, { action: 'retry' })
+                          toast({ title: res.sendStatus === 'sent' ? 'Retry successful ✓' : 'Retry failed', description: res.sendError || 'Message resent', variant: res.sendStatus === 'sent' ? 'default' : 'destructive' })
+                          refetch()
+                        } catch (err: any) {
+                          toast({ title: 'Retry failed', description: err.message, variant: 'destructive' })
+                        } finally { setSendingId(null) }
+                      }} disabled={sendingId === e.id} className="h-8 w-8 p-0 bg-blue-50 hover:bg-blue-100 text-blue-600">
+                        {sendingId === e.id ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      </Button>
+                    )}
+                  </div>
                 </CardContent>
               </Card>
             )
@@ -570,6 +591,10 @@ export function WhatsAppPanel() {
       {/* ===== BEST SUPPLIERS TAB ===== */}
       {tab === 'recommend' && (
         <BestSuppliersView data={recommendations} loading={recLoading} />
+      )}
+
+      {tab === 'analytics' && (
+        <AnalyticsView />
       )}
 
       {tab === 'intelligence' && (
@@ -1511,6 +1536,70 @@ function IntelligenceView() {
         </Card>
       )}
     </div>
+  )
+}
+
+// ===== Analytics View =====
+function AnalyticsView() {
+  const [analytics, setAnalytics] = useState<any>(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    fetch('/api/enquiries/current/analytics')
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(data => { setAnalytics(data); setLoading(false) })
+      .catch(() => setLoading(false))
+  }, [])
+
+  return (
+    <Card className="border-slate-200">
+      <CardContent className="p-4 sm:p-6">
+        <div className="flex items-center gap-2 mb-4">
+          <TrendingUp className="w-5 h-5 text-blue-600" />
+          <h3 className="text-base sm:text-lg font-bold text-slate-900">Enquiry Analytics</h3>
+        </div>
+
+        {loading ? (
+          <div className="text-center py-8 text-slate-500">
+            <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2" />
+            Loading analytics...
+          </div>
+        ) : !analytics ? (
+          <p className="text-sm text-slate-500 text-center py-6">No data available</p>
+        ) : (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <Card className="border-slate-200">
+              <CardContent className="p-3">
+                <p className="text-[10px] text-slate-500 uppercase font-bold">Response Rate</p>
+                <p className="text-2xl font-bold text-blue-700">{analytics.responseRate || 0}%</p>
+                <p className="text-[10px] text-slate-500">{analytics.responded || 0} of {analytics.total || 0}</p>
+              </CardContent>
+            </Card>
+            <Card className="border-slate-200">
+              <CardContent className="p-3">
+                <p className="text-[10px] text-slate-500 uppercase font-bold">Avg Response</p>
+                <p className="text-2xl font-bold text-amber-700">{analytics.avgResponseTimeHours || 0}h</p>
+                <p className="text-[10px] text-slate-500">average time</p>
+              </CardContent>
+            </Card>
+            <Card className="border-slate-200">
+              <CardContent className="p-3">
+                <p className="text-[10px] text-slate-500 uppercase font-bold">Rates Applied</p>
+                <p className="text-2xl font-bold text-emerald-700">{analytics.rateUpdated || 0}</p>
+                <p className="text-[10px] text-slate-500">{analytics.conversionRate || 0}% conversion</p>
+              </CardContent>
+            </Card>
+            <Card className="border-slate-200">
+              <CardContent className="p-3">
+                <p className="text-[10px] text-slate-500 uppercase font-bold">Failed Sends</p>
+                <p className="text-2xl font-bold text-red-700">{analytics.failed || 0}</p>
+                <p className="text-[10px] text-slate-500">need retry</p>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
