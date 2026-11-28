@@ -452,8 +452,10 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if (action === 'createQuotation') {
       const job = await getRow<any>('Jobs', id)
       if (!job) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-      // Use body.partsUsed if provided (unsaved edits from the UI), else fall back to stored JSON
-      const parts = normalizeParts(safeJsonParse<any[]>(body?.partsUsed ?? job.partsUsedJson, []))
+      // Use body.partsUsed if provided (unsaved edits from the UI, already a parsed
+      // array), else fall back to stored JSON string on the job row.
+      const rawParts: any = body?.partsUsed ?? job.partsUsedJson
+      const parts = normalizeParts(Array.isArray(rawParts) ? rawParts : safeJsonParse<any[]>(rawParts, []))
       const partsTotal = getPartsTotals(parts)
       const svcCharge = money(body?.serviceCharge ?? job?.serviceCharge ?? 0)
       const estimated = money(body?.estimatedAmount ?? job?.estimatedAmount ?? 0)
