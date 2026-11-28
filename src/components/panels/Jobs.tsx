@@ -291,7 +291,7 @@ export function JobsPanel() {
 
       )}
       {dialogOpen && <NewJobDialog key={editing?.id || 'new'} open={dialogOpen} onOpenChange={setDialogOpen} editing={editing} onSaved={() => { setDialogOpen(false); refetch() }} />}
-      {detailJob && <JobDetailDialog key={detailJob.id} job={detailJob} onClose={() => setDetailJob(null)} onUpdated={() => { refetch(); setDetailJob(null) }} onOpenInvoice={(id) => { setDetailJob(null); setInvoiceJobId(id) }} onOpenWhatsApp={(id) => { setDetailJob(null); setWhatsappJobId(id) }} onEditInfo={(j) => { setDetailJob(null); setEditing(j); setDialogOpen(true) }} />}
+      {detailJob && <JobDetailDialog key={detailJob.id} job={detailJob} onClose={() => setDetailJob(null)} onUpdated={() => { refetch(); setDetailJob(null) }} onOpenInvoice={(id) => { setDetailJob(null); setInvoiceJobId(id) }} onOpenWhatsApp={(id) => { setDetailJob(null); setWhatsappJobId(id) }} onEditInfo={(j) => { setDetailJob(null); setEditing(j); setDialogOpen(true) }} openPreview={openPreview} />}
 
       {whatsappJobId && <ServiceWhatsAppModal jobId={whatsappJobId} onClose={() => setWhatsappJobId(null)} />}
     </div>
@@ -420,7 +420,7 @@ function NewJobDialog({ open, onOpenChange, editing, onSaved }: { open: boolean,
   )
 }
 
-function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsApp, onEditInfo }: { job: any, onClose: () => void, onUpdated: () => void, onOpenInvoice: (id: string) => void, onOpenWhatsApp: (id: string) => void, onEditInfo: (j: any) => void }) {
+function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsApp, onEditInfo, openPreview }: { job: any, onClose: () => void, onUpdated: () => void, onOpenInvoice: (id: string) => void, onOpenWhatsApp: (id: string) => void, onEditInfo: (j: any) => void, openPreview: (id: string, docType?: 'invoice' | 'quotation' | 'service', title?: string) => void }) {
   const { toast } = useToast()
   const [partsUsed, setPartsUsed] = useState<any[]>(safeJsonParse<any[]>(job?.partsUsedJson || job?.partsUsed, []))
   const [finalAmount, setFinalAmount] = useState(Number(job?.finalAmount) || 0)
@@ -1164,8 +1164,12 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
           <Button variant="outline" onClick={async () => {
             try {
               setSaving(true)
-              await apiPut(`/api/jobs/${job.id}`, { action: 'createQuotation', serviceCharge: Number(job.serviceCharge) || 0, estimatedAmount: Number(job.estimatedAmount) || 0 })
-              toast({ title: 'Quotation created ✓', description: 'Generate PDF from Quotations panel' })
+              const res = await apiPut(`/api/jobs/${job.id}`, { action: 'createQuotation', serviceCharge: Number(job.serviceCharge) || 0, estimatedAmount: Number(job.estimatedAmount) || 0 })
+              toast({ title: 'Quotation created ✓', description: res.quotationId ? 'Opening preview...' : 'Check Quotations panel' })
+              if (res.quotationId) {
+                // Small delay so the sheet syncs, then open quotation preview
+                setTimeout(() => openPreview(res.quotationId, 'quotation', `Service Quotation ${job.jobId}`), 500)
+              }
               onUpdated()
             } catch (e: any) {
               toast({ title: 'Error', description: e.message, variant: 'destructive' })
