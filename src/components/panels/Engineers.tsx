@@ -18,7 +18,7 @@
  * the panel stays fast even with hundreds of jobs and invoices.
  */
 
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useEffect } from 'react'
 import { useFetch, apiPost, apiPut, apiDelete, invalidate, asArray } from '@/lib/api'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -293,6 +293,7 @@ function EngineerDialog({ open, onOpenChange, editing, onSaved }: {
     email: editing?.email || '',
     specialization: editing?.specialization || '',
     commissionRate: Number(editing?.commissionRate ?? 0),
+    serviceFeePerJob: Number(editing?.serviceFeePerJob ?? 0),
     salaryMonthly: Number(editing?.salaryMonthly ?? 0),
     active: editing?.active !== false && editing?.active !== 'false',
   })
@@ -348,21 +349,26 @@ function EngineerDialog({ open, onOpenChange, editing, onSaved }: {
               <Input value={form.specialization} onChange={(e) => setForm({ ...form, specialization: e.target.value })} placeholder="e.g., Laptop Repair, Hardware" className="h-10 bg-white mt-1" />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <div>
               <Label className="text-xs font-semibold text-slate-700">Commission Rate (%)</Label>
               <Input type="number" min={0} max={100} step={0.5} value={form.commissionRate} onChange={(e) => setForm({ ...form, commissionRate: Number(e.target.value) || 0 })} className="h-10 bg-white mt-1" />
-              <p className="text-[10px] text-slate-500 mt-1">% of gross profit on completed jobs + sold items.</p>
+              <p className="text-[10px] text-slate-500 mt-1">% of gross profit.</p>
+            </div>
+            <div>
+              <Label className="text-xs font-semibold text-slate-700">Service Fee/Job (Rs.)</Label>
+              <Input type="number" min={0} value={form.serviceFeePerJob} onChange={(e) => setForm({ ...form, serviceFeePerJob: Number(e.target.value) || 0 })} className="h-10 bg-white mt-1" />
+              <p className="text-[10px] text-slate-500 mt-1">Fixed fee per completed job.</p>
             </div>
             <div>
               <Label className="text-xs font-semibold text-slate-700">Monthly Salary (Rs.)</Label>
               <Input type="number" min={0} value={form.salaryMonthly} onChange={(e) => setForm({ ...form, salaryMonthly: Number(e.target.value) || 0 })} className="h-10 bg-white mt-1" />
-              <p className="text-[10px] text-slate-500 mt-1">Informational only — does not auto-post to expenses.</p>
+              <p className="text-[10px] text-slate-500 mt-1">Informational.</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <input type="checkbox" id="eng-active" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} className="rounded" />
-            <label htmlFor="eng-active" className="text-xs text-slate-700">Active (appears in engineer pickers on Jobs / Invoices)</label>
+            <label htmlFor="eng-active" className="text-xs text-slate-700">Active (appears in engineer pickers)</label>
           </div>
         </div>
         <DialogFooter className="mt-4">
@@ -380,6 +386,42 @@ function EngineerDialog({ open, onOpenChange, editing, onSaved }: {
 // Detail dialog — full financial breakdown for one engineer
 // ────────────────────────────────────────────────────────────────────────────
 function EngineerDetailDialog({ engineer, onClose }: { engineer: any, onClose: () => void }) {
+  const { toast } = useToast()
+  const [paymentHistory, setPaymentHistory] = useState<any[]>([])
+  const [loadingPayments, setLoadingPayments] = useState(true)
+  const [paymentFormOpen, setPaymentFormOpen] = useState(false)
+  const [newPayment, setNewPayment] = useState({ amount: '', mode: 'Cash', type: 'Commission', notes: '' })
+
+  useEffect(() => {
+    if (!engineer?.id) return
+    setLoadingPayments(true)
+    fetch(`/api/engineers/${engineer.id}`)
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(data => {
+        setPaymentHistory(data.paymentHistory || [])
+      })
+      .catch(() => {})
+      .finally(() => setLoadingPayments(false))
+  }, [engineer?.id])
+
+  const handleAddPayment = async () => {
+    const amt = Number(newPayment.amount)
+    if (!amt || amt <= 0) return
+    try {
+      await apiPost(`/api/engineers/${engineer.id}`, newPayment)
+      toast({ title: 'Payment recorded ✓', description: `Rs.${amt} via ${newPayment.mode}` })
+      setPaymentFormOpen(false)
+      setNewPayment({ amount: '', mode: 'Cash', type: 'Commission', notes: '' })
+      // Refresh payments
+      fetch(`/api/engineers/${engineer.id}`)
+        .then(r => r.ok ? r.json() : Promise.reject())
+        .then(data => setPaymentHistory(data.paymentHistory || []))
+        .catch(() => {})
+    } catch (e: any) {
+      toast({ title: 'Error', description: e.message, variant: 'destructive' })
+    }
+  }
+
   return (
     <Dialog open={!!engineer} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto bg-white">
@@ -387,6 +429,11 @@ function EngineerDetailDialog({ engineer, onClose }: { engineer: any, onClose: (
           <DialogTitle className="flex items-center gap-2 flex-wrap text-slate-900">
             <UserCog className="w-5 h-5 text-blue-600" />
             <span>{engineer.name}</span>
+            {engineer.serviceFeePerJob > 0 && (
+              <Badge variant="outline" className="text-[10px] font-semibold bg-emerald-50 text-emerald-700 border-emerald-200">
+                Rs.{engineer.serviceFeePerJob}/job
+              </Badge>
+            )}
             <Badge variant="outline" className="text-[10px] font-semibold bg-amber-50 text-amber-700 border-amber-200">
               {engineer.commissionRate}% commission
             </Badge>
@@ -407,6 +454,9 @@ function EngineerDetailDialog({ engineer, onClose }: { engineer: any, onClose: (
               {engineer.joinedAt && (
                 <p className="text-xs text-slate-500 mt-1">Joined: {new Date(engineer.joinedAt).toLocaleDateString('en-IN')}</p>
               )}
+              {engineer.salaryMonthly > 0 && (
+                <p className="text-xs text-slate-600 mt-1">Salary: Rs.{engineer.salaryMonthly}/mo</p>
+              )}
             </div>
           </div>
 
@@ -418,22 +468,22 @@ function EngineerDetailDialog({ engineer, onClose }: { engineer: any, onClose: (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
               <div className="bg-white rounded-lg p-2 border">
                 <p className="text-[10px] text-slate-500 uppercase font-bold">Jobs Assigned</p>
-                <p className="text-lg font-bold text-slate-900">{engineer.jobsAssigned}</p>
+                <p className="text-lg font-bold text-slate-900">{engineer.totalJobsAssigned ?? engineer.jobsAssigned ?? 0}</p>
               </div>
               <div className="bg-white rounded-lg p-2 border">
                 <p className="text-[10px] text-slate-500 uppercase font-bold">Completed</p>
-                <p className="text-lg font-bold text-emerald-700">{engineer.jobsCompleted}</p>
+                <p className="text-lg font-bold text-emerald-700">{engineer.totalJobsCompleted ?? engineer.jobsCompleted ?? 0}</p>
               </div>
               <div className="bg-white rounded-lg p-2 border">
                 <p className="text-[10px] text-slate-500 uppercase font-bold">Service Revenue</p>
-                <p className="text-sm font-bold text-slate-900">{formatCurrency(engineer.serviceRevenue)}</p>
+                <p className="text-sm font-bold text-slate-900">{formatCurrency(engineer.totalServiceRevenue ?? engineer.serviceRevenue)}</p>
               </div>
               <div className="bg-white rounded-lg p-2 border">
                 <p className="text-[10px] text-slate-500 uppercase font-bold">Service Profit</p>
-                <p className="text-sm font-bold text-emerald-700">{formatCurrency(engineer.serviceProfit)}</p>
+                <p className="text-sm font-bold text-emerald-700">{formatCurrency(engineer.totalServiceProfit ?? engineer.serviceProfit)}</p>
               </div>
               <div className="bg-white rounded-lg p-2 border">
-                <p className="text-[10px] text-slate-500 uppercase font-bold">Parts Sold</p>
+                <p className="text-[10px] text-slate-500 uppercase font-bold">Parts Sold Rev</p>
                 <p className="text-sm font-bold text-slate-900">{formatCurrency(engineer.partsSoldRevenue)}</p>
               </div>
               <div className="bg-white rounded-lg p-2 border">
@@ -442,7 +492,7 @@ function EngineerDetailDialog({ engineer, onClose }: { engineer: any, onClose: (
               </div>
               <div className="bg-white rounded-lg p-2 border">
                 <p className="text-[10px] text-slate-500 uppercase font-bold">Parts Profit</p>
-                <p className="text-sm font-bold text-blue-700">{formatCurrency(engineer.partsProfit)}</p>
+                <p className="text-sm font-bold text-blue-700">{formatCurrency(engineer.totalPartsProfit ?? engineer.partsProfit)}</p>
               </div>
               <div className="bg-emerald-50 rounded-lg p-2 border border-emerald-200">
                 <p className="text-[10px] text-emerald-700 uppercase font-bold">Gross Profit</p>
@@ -473,34 +523,95 @@ function EngineerDetailDialog({ engineer, onClose }: { engineer: any, onClose: (
 
           {/* Commission summary */}
           <div className="border-2 border-amber-200 rounded-xl p-3 bg-amber-50">
-            <Label className="text-sm font-bold text-amber-900 mb-2 block flex items-center gap-2">
-              <Wallet className="w-4 h-4" /> Commission Summary
-            </Label>
-            <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="flex items-center justify-between mb-2">
+              <Label className="text-sm font-bold text-amber-900 flex items-center gap-2">
+                <Wallet className="w-4 h-4" /> Commission & Payment Summary
+              </Label>
+              <Button size="sm" variant="outline" onClick={() => setPaymentFormOpen(!paymentFormOpen)} className="h-8 text-[10px] bg-white border-amber-300">
+                <Plus className="w-3 h-3 mr-1" /> Record Payment
+              </Button>
+            </div>
+            {paymentFormOpen && (
+              <div className="bg-white border border-amber-200 rounded-xl p-3 mb-3 space-y-2">
+                <div className="grid grid-cols-4 gap-2">
+                  <Input type="number" placeholder="Amount" value={newPayment.amount} onChange={(e) => setNewPayment({ ...newPayment, amount: e.target.value })} className="h-9 text-xs" />
+                  <Select value={newPayment.mode} onValueChange={(v) => setNewPayment({ ...newPayment, mode: v })}>
+                    <SelectTrigger className="h-9 text-xs bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Cash">Cash</SelectItem>
+                      <SelectItem value="UPI">UPI</SelectItem>
+                      <SelectItem value="Bank">Bank Transfer</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Select value={newPayment.type} onValueChange={(v) => setNewPayment({ ...newPayment, type: v })}>
+                    <SelectTrigger className="h-9 text-xs bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Commission">Commission</SelectItem>
+                      <SelectItem value="ServiceFee">Service Fee</SelectItem>
+                      <SelectItem value="Salary">Salary</SelectItem>
+                      <SelectItem value="Other">Other</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Button size="sm" onClick={handleAddPayment} disabled={!newPayment.amount || Number(newPayment.amount) <= 0} className="h-9 bg-blue-600 text-white">
+                    <IndianRupee className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+                <Input placeholder="Notes (optional)" value={newPayment.notes} onChange={(e) => setNewPayment({ ...newPayment, notes: e.target.value })} className="h-9 text-xs" />
+              </div>
+            )}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
               <div className="bg-white rounded-lg p-2 border">
-                <p className="text-[10px] text-slate-500 uppercase font-bold">Earned</p>
+                <p className="text-[10px] text-slate-500 uppercase font-bold">Commission Earned</p>
                 <p className="text-sm font-bold text-emerald-700">{formatCurrency(engineer.commissionEarned)}</p>
                 <p className="text-[9px] text-slate-500">{engineer.commissionRate}% of gross profit</p>
               </div>
               <div className="bg-white rounded-lg p-2 border">
-                <p className="text-[10px] text-slate-500 uppercase font-bold">Paid</p>
-                <p className="text-sm font-bold text-slate-700">{formatCurrency(engineer.commissionPaid)}</p>
-                <p className="text-[9px] text-slate-500">via ServicePayments</p>
+                <p className="text-[10px] text-slate-500 uppercase font-bold">Commission Paid</p>
+                <p className="text-sm font-bold text-slate-700">{formatCurrency(engineer.totalCommissionPaid ?? engineer.commissionPaid)}</p>
               </div>
-              <div className="bg-orange-100 rounded-lg p-2 border border-orange-300">
-                <p className="text-[10px] text-orange-700 uppercase font-bold">Due</p>
-                <p className="text-sm font-bold text-orange-800">{formatCurrency(engineer.commissionDue)}</p>
+              <div className="bg-white rounded-lg p-2 border">
+                <p className="text-[10px] text-slate-500 uppercase font-bold">Service Fees Paid</p>
+                <p className="text-sm font-bold text-slate-700">{formatCurrency(engineer.totalServiceFeePaid || 0)}</p>
+              </div>
+              <div className={`rounded-lg p-2 border ${(engineer.balanceDue || engineer.commissionDue) > 0 ? 'bg-orange-100 border-orange-300' : 'bg-white'}`}>
+                <p className="text-[10px] text-orange-700 uppercase font-bold">Balance Due</p>
+                <p className="text-sm font-bold text-orange-800">{formatCurrency(engineer.balanceDue ?? engineer.commissionDue)}</p>
               </div>
             </div>
-            <p className="text-[10px] text-amber-800 mt-2">
-              💡 To pay commission, record a Service Payment with type "Commission" from the Service Payments panel.
-            </p>
+          </div>
+
+          {/* Payment History */}
+          <div className="border-2 border-slate-200 rounded-xl p-3 bg-white">
+            <Label className="text-sm font-bold text-slate-900 mb-2 block flex items-center gap-2">
+              <IndianRupee className="w-4 h-4 text-emerald-600" /> Payment History
+            </Label>
+            {loadingPayments ? (
+              <p className="text-xs text-slate-500 text-center py-4">Loading...</p>
+            ) : !paymentHistory.length ? (
+              <p className="text-xs text-slate-500 text-center py-4">No payments recorded yet. Click "Record Payment" above.</p>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {paymentHistory.map((p, idx) => (
+                  <div key={p.id || idx} className="flex items-center justify-between bg-slate-50 p-2.5 rounded-xl border text-xs">
+                    <div className="flex items-center gap-2">
+                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-bold ${p.type === 'Commission' ? 'bg-amber-100 text-amber-700' : p.type === 'ServiceFee' ? 'bg-blue-100 text-blue-700' : p.type === 'Salary' ? 'bg-purple-100 text-purple-700' : 'bg-slate-200 text-slate-700'}`}>
+                        {p.type?.charAt(0) || 'P'}
+                      </div>
+                      <div>
+                        <p className="font-semibold text-slate-900">Rs.{p.amount} <span className="text-[10px] text-slate-500">via {p.mode}</span></p>
+                        <p className="text-[10px] text-slate-500">{p.type} {p.jobId ? `· ${p.jobId}` : ''} {p.customerName && p.customerName !== engineer.name ? `· ${p.customerName}` : ''}</p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[10px] text-slate-500">{p.date ? new Date(p.date).toLocaleDateString('en-IN') : '—'}</p>
+                      {p.notes && <p className="text-[10px] text-slate-400 truncate max-w-[150px]">{p.notes}</p>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
-
-        <DialogFooter className="mt-4">
-          <Button variant="outline" onClick={onClose} className="bg-white ml-auto">Close</Button>
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

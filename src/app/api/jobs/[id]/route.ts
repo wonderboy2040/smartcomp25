@@ -367,6 +367,120 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ success: true, partsUsed: existing })
     }
 
+    if (action === 'updatePart') {
+      const job = await getRow<any>('Jobs', id)
+      if (!job) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+      const idx = Number(body?.index)
+      const parts = normalizeParts(safeJsonParse<any[]>(job.partsUsedJson, []))
+      if (idx < 0 || idx >= parts.length) return NextResponse.json({ error: 'Invalid part index' }, { status: 400 })
+      const updated = { ...parts[idx] }
+      if (body.name !== undefined) updated.name = String(body.name || '').trim()
+      if (body.qty !== undefined) updated.qty = Math.max(1, Number(body.qty) || 1)
+      if (body.costPrice !== undefined) updated.costPrice = money(body.costPrice)
+      if (body.sellPrice !== undefined) updated.sellPrice = money(body.sellPrice)
+      if (body.itemId !== undefined) updated.itemId = String(body.itemId || '')
+      if (body.sku !== undefined) updated.sku = String(body.sku || '')
+      if (!updated.name) return NextResponse.json({ error: 'Part name is required' }, { status: 400 })
+      parts[idx] = updated
+      await updateRow('Jobs', id, { partsUsedJson: JSON.stringify(parts) })
+      return NextResponse.json({ success: true, partsUsed: parts })
+    }
+
+    if (action === 'deletePart') {
+      const job = await getRow<any>('Jobs', id)
+      if (!job) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+      const idx = Number(body?.index)
+      const parts = normalizeParts(safeJsonParse<any[]>(job.partsUsedJson, []))
+      if (idx < 0 || idx >= parts.length) return NextResponse.json({ error: 'Invalid part index' }, { status: 400 })
+      parts.splice(idx, 1)
+      await updateRow('Jobs', id, { partsUsedJson: JSON.stringify(parts) })
+      return NextResponse.json({ success: true, partsUsed: parts })
+    }
+
+    if (action === 'editPayment') {
+      const existing = await getRow<any>('Jobs', id)
+      if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+      const paymentId = String(body?.paymentId || '')
+      if (!paymentId) return NextResponse.json({ error: 'paymentId required' }, { status: 400 })
+      const allPayments = await listRows<any>('ServicePayments')
+      const payment = allPayments.find((p) => String(p.id) === paymentId && String(p.jobId) === String(existing.jobId || existing.id))
+      if (!payment) return NextResponse.json({ error: 'Payment not found' }, { status: 404 })
+      const newAmount = body.amount !== undefined ? money(body.amount) : Number(payment.amount) || 0
+      const newMode = body.mode !== undefined ? String(body.mode || payment.mode || 'Cash') : String(payment.mode || 'Cash')
+      const newDate = body.date !== undefined ? String(body.date) : String(payment.date || new Date().toISOString())
+      const newNotes = body.notes !== undefined ? String(body.notes || '') : String(payment.notes || '')
+      if (newAmount <= 0) return NextResponse.json({ error: 'Amount must be > 0' }, { status: 400 })
+      await updateRow('ServicePayments', paymentId, {
+        amount: newAmount,
+        mode: newMode,
+        date: newDate,
+        notes: newNotes,
+      })
+      const ledger = getLedger(existing)
+      const allJobPayments = allPayments.filter((p) => String(p.jobId) === String(existing.jobId || existing.id) && String(p.id) !== paymentId)
+      const recalculatedPaid = money(allJobPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0) + newAmount)
+      const balanceAfter = money(Math.max(0, ledger.total - ledger.advance - recalculatedPaid))
+      await updateRow('Jobs', id, {
+        paidAmount: recalculatedPaid,
+        paymentType: balanceAfter <= 0 ? 'Final' : 'Partial',
+        updatedAt: new Date().toISOString(),
+      })
+      return NextResponse.json({ success: true, payment: { ...payment, amount: newAmount, mode: newMode, date: newDate, notes: newNotes }, paidAmount: recalculatedPaid, balanceDue: balanceAfter })
+    }
+
+    if (action === 'deletePayment') {
+      const existing = await getRow<any>('Jobs', id)
+      if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+      const paymentId = String(body?.paymentId || '')
+      if (!paymentId) return NextResponse.json({ error: 'paymentId required' }, { status: 400 })
+      const allPayments = await listRows<any>('ServicePayments')
+      const payment = allPayments.find((p) => String(p.id) === paymentId && String(p.jobId) === String(existing.jobId || existing.id))
+      if (!payment) return NextResponse.json({ error: 'Payment not found' }, { status: 404 })
+      await deleteRow('ServicePayments', paymentId)
+      const ledger = getLedger(existing)
+      const remainingPayments = allPayments.filter((p) => String(p.jobId) === String(existing.jobId || existing.id) && String(p.id) !== paymentId)
+      const recalculatedPaid = money(remainingPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0))
+      const balanceAfter = money(Math.max(0, ledger.total - ledger.advance - recalculatedPaid))
+      await updateRow('Jobs', id, {
+        paidAmount: recalculatedPaid,
+        paymentType: balanceAfter <= 0 ? 'Final' : 'Partial',
+        updatedAt: new Date().toISOString(),
+      })
+      return NextResponse.json({ success: true, deletedPayment: payment, paidAmount: recalculatedPaid, balanceDue: balanceAfter })
+    }
+
+    if (action === 'createQuotation') {
+      const job = await getRow<any>('Jobs', id)
+      if (!job) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+      const parts = normalizeParts(safeJsonParse<any[]>(job.partsUsedJson, []))
+      const partsTotal = getPartsTotals(parts)
+      const svcCharge = money(body?.serviceCharge ?? job?.serviceCharge ?? 0)
+      const estimated = money(body?.estimatedAmount ?? job?.estimatedAmount ?? 0)
+      const quotationNumber = `QT-${String(job.jobId || '').replace(/^SC/, '')}`
+      const quotation = {
+        quotationNumber,
+        jobId: String(job.jobId || id),
+        customerName: String(job.customerName || ''),
+        customerMobile: String(job.customerMobile || ''),
+        deviceType: String(job.deviceType || ''),
+        brandModel: String(job.brandModel || ''),
+        serialNumber: String(job.serialNumber || ''),
+        problemDesc: String(job.problemDesc || ''),
+        accessories: String(job.accessories || ''),
+        serviceType: String(job.serviceType || 'InShop'),
+        partsUsed: parts,
+        partsCostTotal: partsTotal.cost,
+        partsSellTotal: partsTotal.sell,
+        serviceCharge: svcCharge,
+        estimatedAmount: estimated > 0 ? estimated : money(svcCharge + partsTotal.sell),
+        status: 'Quotation',
+        createdAt: new Date().toISOString(),
+        validDays: Number(body?.validDays) || 7,
+      }
+      const saved = await createRow('Quotations', { ...quotation, quotationJson: JSON.stringify(quotation) })
+      return NextResponse.json({ success: true, quotation: { ...quotation, id: saved.id }, quotationId: saved.id })
+    }
+
     if (action === 'update') {
       const data: any = { updatedAt: new Date().toISOString() }
       // String fields - safe to copy directly

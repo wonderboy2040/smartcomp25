@@ -23,7 +23,7 @@ import { formatCurrency } from '@/lib/calc'
 import { usePdfPreview } from '@/lib/preview-context'
 import { ServiceWhatsAppModal } from '@/components/ServiceWhatsAppModal'
 import { uploadJobPhoto, deleteJobPhoto, getSignedDownloadUrl, compressImage } from '@/lib/firebase-storage'
-import { Wrench, Plus, Search, Laptop, Printer, Monitor, Battery, ScanLine, Smartphone, ClipboardList, CheckCircle2, Clock, Package, IndianRupee, Trash2, RefreshCw, Send, Eye, ExternalLink, Copy, FileText, MessageSquare, ShoppingCart, AlertTriangle, Boxes, Undo2, Image, X } from 'lucide-react'
+import { Wrench, Plus, Search, Laptop, Printer, Monitor, Battery, ScanLine, Smartphone, ClipboardList, CheckCircle2, Clock, Package, IndianRupee, Trash2, RefreshCw, Send, Eye, ExternalLink, Copy, FileText, MessageSquare, ShoppingCart, AlertTriangle, Boxes, Undo2, Image, X, Pencil } from 'lucide-react'
 
 const DEVICE_ICONS: Record<string, any> = {
   Laptop: Laptop,
@@ -442,6 +442,23 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
   const [returnReason, setReturnReason] = useState('')
   const [jobPhotos, setJobPhotos] = useState<any[]>(() => safeJsonParse<any[]>(job?.photosJson, []))
   const [uploadingPhotos, setUploadingPhotos] = useState(false)
+  const [editingPartIndex, setEditingPartIndex] = useState<number | null>(null)
+  const [editPartForm, setEditPartForm] = useState({ name: '', qty: 1, costPrice: 0, sellPrice: 0 })
+  const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null)
+  const [editPaymentForm, setEditPaymentForm] = useState({ amount: '', mode: 'Cash' })
+  const [jobPayments, setJobPayments] = useState<any[]>([])
+
+  // Fetch payments for this job from service-payments
+  useEffect(() => {
+    if (!job?.id) return
+    fetch('/api/service-payments?limit=200')
+      .then(r => r.ok ? r.json() : { payments: [] })
+      .then(data => {
+        const pays = (data.payments || []).filter((p: any) => String(p.jobId) === String(job.jobId || job.id))
+        setJobPayments(pays)
+      })
+      .catch(() => setJobPayments([]))
+  }, [job?.id, job?.jobId])
 
   const refreshPhotos = useCallback(async () => {
     try {
@@ -592,6 +609,72 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
 
   const handleRemovePart = (i: number) => {
     setPartsUsed(partsUsed.filter((_, idx) => idx !== i))
+  }
+
+  const handleEditPart = (i: number) => {
+    const p = partsUsed[i]
+    setEditingPartIndex(i)
+    setEditPartForm({
+      name: p?.name || '',
+      qty: Number(p?.qty) || 1,
+      costPrice: Number(p?.costPrice) || 0,
+      sellPrice: Number(p?.sellPrice) || 0,
+    })
+  }
+
+  const handleSavePartEdit = async () => {
+    if (editingPartIndex === null) return
+    if (!editPartForm.name.trim()) { toast({ title: 'Part name required', variant: 'destructive' }); return }
+    setSaving(true)
+    try {
+      await apiPut(`/api/jobs/${job.id}`, {
+        action: 'updatePart',
+        index: editingPartIndex,
+        name: editPartForm.name,
+        qty: editPartForm.qty,
+        costPrice: editPartForm.costPrice,
+        sellPrice: editPartForm.sellPrice,
+      })
+      toast({ title: 'Part updated ✓' })
+      setEditingPartIndex(null)
+      onUpdated()
+    } catch (e: any) {
+      toast({ title: 'Error updating part', description: e.message, variant: 'destructive' })
+    } finally { setSaving(false) }
+  }
+
+  const handleDeletePayment = async (paymentId: string) => {
+    if (!confirm('Delete this payment record? This will recalculate the balance.')) return
+    setSaving(true)
+    try {
+      await apiPut(`/api/jobs/${job.id}`, { action: 'deletePayment', paymentId })
+      toast({ title: 'Payment deleted ✓' })
+      setEditingPaymentId(null)
+      onUpdated()
+    } catch (e: any) {
+      toast({ title: 'Error', description: e.message, variant: 'destructive' })
+    } finally { setSaving(false) }
+  }
+
+  const handleEditPayment = async (paymentId: string) => {
+    if (!editPaymentForm.amount || Number(editPaymentForm.amount) <= 0) {
+      toast({ title: 'Enter valid amount', variant: 'destructive' })
+      return
+    }
+    setSaving(true)
+    try {
+      const res = await apiPut(`/api/jobs/${job.id}`, {
+        action: 'editPayment',
+        paymentId,
+        amount: Number(editPaymentForm.amount),
+        mode: editPaymentForm.mode,
+      })
+      toast({ title: 'Payment updated ✓', description: `New balance: Rs.${res.balanceDue}` })
+      setEditingPaymentId(null)
+      onUpdated()
+    } catch (e: any) {
+      toast({ title: 'Error updating payment', description: e.message, variant: 'destructive' })
+    } finally { setSaving(false) }
   }
 
   const handleQuickPayment = async () => {
@@ -905,11 +988,31 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
                   <div key={i} className="flex items-center gap-2 text-xs bg-slate-50 p-2.5 rounded-xl border hover:bg-slate-100 transition-colors">
                     <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center flex-shrink-0 border border-blue-200"><ShoppingCart className="w-4 h-4 text-blue-600" /></div>
                     <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-slate-900 truncate">{p.name} {p.sku ? `(${p.sku})` : ''}</p>
-                      <p className="text-[10px] text-slate-500">Qty: {p.qty} | Cost: Rs.{p.costPrice} | Sell: Rs.{p.sellPrice} {p.warranty && p.warranty !== 'No Warranty' ? <span className="font-semibold text-emerald-700">| 🛡️ {p.warranty}</span> : ''} {p.itemId ? `| Stock ID: ${String(p.itemId).slice(0,6)}` : ''}</p>
+                      {editingPartIndex === i ? (
+                        <div className="grid grid-cols-12 gap-1">
+                          <Input value={editPartForm.name} onChange={(e) => setEditPartForm({ ...editPartForm, name: e.target.value })} className="h-8 text-[11px] col-span-4 bg-white" placeholder="Part name" />
+                          <Input type="number" value={editPartForm.qty} onChange={(e) => setEditPartForm({ ...editPartForm, qty: Number(e.target.value) || 1 })} className="h-8 text-[11px] col-span-1 bg-white px-1 text-center" />
+                          <Input type="number" value={editPartForm.costPrice || ''} onChange={(e) => setEditPartForm({ ...editPartForm, costPrice: Number(e.target.value) || 0 })} className="h-8 text-[11px] col-span-2 bg-white" placeholder="Cost" />
+                          <Input type="number" value={editPartForm.sellPrice || ''} onChange={(e) => setEditPartForm({ ...editPartForm, sellPrice: Number(e.target.value) || 0 })} className="h-8 text-[11px] col-span-2 bg-white" placeholder="Sell" />
+                          <div className="col-span-3 flex gap-1">
+                            <Button size="sm" onClick={handleSavePartEdit} disabled={saving} className="h-8 flex-1 bg-emerald-600 text-white p-0 text-[10px]"><CheckCircle2 className="w-3.5 h-3.5" /></Button>
+                            <Button size="sm" variant="outline" onClick={() => setEditingPartIndex(null)} className="h-8 w-8 p-0 bg-white"><X className="w-3.5 h-3.5" /></Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="font-semibold text-slate-900 truncate">{p.name} {p.sku ? `(${p.sku})` : ''}</p>
+                          <p className="text-[10px] text-slate-500">Qty: {p.qty} | Cost: Rs.{p.costPrice} | Sell: Rs.{p.sellPrice} {p.warranty && p.warranty !== 'No Warranty' ? <span className="font-semibold text-emerald-700">| 🛡️ {p.warranty}</span> : ''} {p.itemId ? `| Stock ID: ${String(p.itemId).slice(0,6)}` : ''}</p>
+                        </>
+                      )}
                     </div>
-                    <div className="text-right flex-shrink-0"><p className="font-bold text-slate-900">Rs.{Number(p.sellPrice || 0) * Number(p.qty || 1)}</p><p className="text-[10px] text-emerald-600 font-semibold">+Rs.{(Number(p.sellPrice||0)-Number(p.costPrice||0))*Number(p.qty||1)} profit</p></div>
-                    <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-red-500 hover:bg-red-50 flex-shrink-0" onClick={() => handleRemovePart(i)}><Trash2 className="w-4 h-4" /></Button>
+                    {editingPartIndex !== i && (
+                      <>
+                        <div className="text-right flex-shrink-0"><p className="font-bold text-slate-900">Rs.{Number(p.sellPrice || 0) * Number(p.qty || 1)}</p><p className="text-[10px] text-emerald-600 font-semibold">+Rs.{(Number(p.sellPrice||0)-Number(p.costPrice||0))*Number(p.qty||1)} profit</p></div>
+                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-blue-500 hover:bg-blue-50 flex-shrink-0" onClick={() => handleEditPart(i)}><Pencil className="w-3.5 h-3.5" /></Button>
+                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-red-500 hover:bg-red-50 flex-shrink-0" onClick={() => handleRemovePart(i)}><Trash2 className="w-4 h-4" /></Button>
+                      </>
+                    )}
                   </div>
                 ))}
               </div>
@@ -970,6 +1073,41 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
               <Select value={quickPayMode} onValueChange={(v) => setQuickPayMode(v as 'Cash' | 'UPI')}><SelectTrigger className="h-10 text-sm bg-white"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Cash">Cash</SelectItem><SelectItem value="UPI">UPI</SelectItem></SelectContent></Select>
               <Button onClick={handleQuickPayment} disabled={saving} size="sm" className="h-10 bg-emerald-600 hover:bg-emerald-700 text-white"><IndianRupee className="w-4 h-4 mr-1" /> Pay</Button>
             </div>
+
+            {/* Payment History with Edit/Delete */}
+            {jobPayments.length > 0 && (
+              <div className="mt-3 space-y-1.5">
+                <p className="text-[10px] font-bold text-slate-600 uppercase">Payment History</p>
+                {[...jobPayments].sort((a: any, b: any) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()).map((p: any, idx: number) => (
+                  <div key={p.id || idx} className="bg-white border border-emerald-100 rounded-lg p-2">
+                    {editingPaymentId === p.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <Input type="number" value={editPaymentForm.amount} onChange={(e) => setEditPaymentForm({ ...editPaymentForm, amount: e.target.value })} className="h-8 text-xs w-20 bg-white" />
+                        <Select value={editPaymentForm.mode} onValueChange={(v) => setEditPaymentForm({ ...editPaymentForm, mode: v })}>
+                          <SelectTrigger className="h-8 text-[11px] bg-white w-24"><SelectValue /></SelectTrigger>
+                          <SelectContent><SelectItem value="Cash">Cash</SelectItem><SelectItem value="UPI">UPI</SelectItem><SelectItem value="Card">Card</SelectItem><SelectItem value="Bank Transfer">Bank</SelectItem></SelectContent>
+                        </Select>
+                        <Button size="sm" onClick={() => handleEditPayment(p.id)} disabled={saving} className="h-8 bg-emerald-600 text-white p-0 w-8"><CheckCircle2 className="w-3.5 h-3.5" /></Button>
+                        <Button size="sm" variant="outline" onClick={() => setEditingPaymentId(null)} className="h-8 w-8 p-0 bg-white"><X className="w-3.5 h-3.5" /></Button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <span className="font-bold text-emerald-700 text-xs">Rs.{Number(p.amount) || 0}</span>
+                          <span className="text-[10px] text-slate-500 ml-1.5">{p.mode || 'Cash'} {p.type ? `· ${p.type}` : ''}</span>
+                          {p.notes && <span className="text-[10px] text-slate-400 ml-1">({p.notes})</span>}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <span className="text-[10px] text-slate-400 mr-1">{p.date ? new Date(p.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : ''}</span>
+                          <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-blue-500 hover:bg-blue-50" onClick={() => { setEditingPaymentId(p.id); setEditPaymentForm({ amount: String(p.amount || ''), mode: p.mode || 'Cash' }) }}><Pencil className="w-3 h-3" /></Button>
+                          <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-red-500 hover:bg-red-50" onClick={() => handleDeletePayment(p.id)}><Trash2 className="w-3 h-3" /></Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             <p className="text-[10px] text-emerald-700 mt-2 font-medium">Paid: {formatCurrency(Number(job.paidAmount) || 0)} · Advance: {formatCurrency(Number(job.advanceAmount) || 0)} · Balance: {formatCurrency(jobBalance(job))}</p>
           </div>
 
@@ -1023,6 +1161,16 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
           <Button variant="outline" onClick={() => onEditInfo(job)} className="bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200 font-semibold h-10"><ClipboardList className="w-4 h-4 mr-2" /> ✏️ Edit Info</Button>
           <Button variant="outline" onClick={() => onOpenWhatsApp(job.id)} className="bg-green-50 hover:bg-green-100 text-green-700 border-green-200 font-semibold h-10"><MessageSquare className="w-4 h-4 mr-2" /> WhatsApp</Button>
           <Button variant="outline" onClick={() => onOpenInvoice(job.id)} className="bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200 font-semibold h-10"><FileText className="w-4 h-4 mr-2" /> Professional Invoice</Button>
+          <Button variant="outline" onClick={async () => {
+            try {
+              setSaving(true)
+              await apiPut(`/api/jobs/${job.id}`, { action: 'createQuotation', serviceCharge: Number(job.serviceCharge) || 0, estimatedAmount: Number(job.estimatedAmount) || 0 })
+              toast({ title: 'Quotation created ✓', description: 'Generate PDF from Quotations panel' })
+              onUpdated()
+            } catch (e: any) {
+              toast({ title: 'Error', description: e.message, variant: 'destructive' })
+            } finally { setSaving(false) }
+          }} className="bg-orange-50 hover:bg-orange-100 text-orange-700 border-orange-200 font-semibold h-10"><FileText className="w-4 h-4 mr-2" /> Service Quotation</Button>
           <Button variant="outline" onClick={onClose} className="ml-auto bg-white h-10">Close</Button>
         </DialogFooter>
       </DialogContent>
