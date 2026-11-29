@@ -242,7 +242,7 @@ function HomeInner() {
       id = setInterval(() => {
         if (typeof document !== 'undefined' && document.hidden) return
         invalidate('/api/dashboard')
-      }, 120000)
+      }, 300000) // 5 minutes — reduces Firestore reads while keeping data reasonably fresh
     }
     const stop = () => {
       if (id) {

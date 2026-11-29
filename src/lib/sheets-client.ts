@@ -31,16 +31,16 @@ import { getDb, pingFirestore, getInitError, isFirebaseConfigured } from '@/lib/
 // getAppsScriptUrl() now always returns undefined; getAppPin() still works.
 export { getAppsScriptUrl, getAppPin, isFirebaseMode } from '@/lib/runtime-config'
 
-// ===== CACHE: LRU with 60s TTL + 300 max =====
+// ===== CACHE: LRU with 120s TTL + 300 max =====
 type CacheEntry = { data: any; expires: number; hits: number }
 const cache = new Map<string, CacheEntry>()
-const CACHE_TTL = 15 * 1000 // 15s — ultra-fast realtime sync (was 60s)
+const CACHE_TTL = 120 * 1000 // 120s — balances freshness with Firestore quota
 const MAX_CACHE_SIZE = 300
 
 // ===== 5s in-memory execution cache + hash tracking =====
 type MemCacheEntry = { data: any; expires: number; hash: string }
 const quantumMemCache = new Map<string, MemCacheEntry>()
-const QUANTUM_MEM_TTL = 2 * 1000 // 2s — ultra-fast realtime sync (was 5s)
+const QUANTUM_MEM_TTL = 10 * 1000 // 10s — balances freshness with Firestore quota
 const lastDataHash = new Map<string, string>()
 const lastPullTime = new Map<string, number>()
 const deletedTracking = new Map<string, { id: string; expires: number }>()
@@ -92,8 +92,8 @@ function setQuantumMemCache(key: string, data: any) {
 
 function trackDeleted(sheet: string, id: string) {
   const key = `${sheet}:${id}`
-  deletedTracking.set(key, { id, expires: Date.now() + 5 * 60 * 1000 })
-  setTimeout(() => deletedTracking.delete(key), 5 * 60 * 1000)
+  deletedTracking.set(key, { id, expires: Date.now() + 15 * 60 * 1000 })
+  setTimeout(() => deletedTracking.delete(key), 15 * 60 * 1000)
 }
 
 function isRecentlyDeleted(sheet: string, id: string): boolean {
