@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getDashboardStats, listRows, isConfigured } from '@/lib/sheets-client'
+import { getDashboardStats, isConfigured } from '@/lib/sheets-client'
 import { apiLimiter, getClientIp } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
@@ -40,13 +40,13 @@ export async function GET(req: NextRequest) {
 
     // Get base dashboard data
     const data = await getDashboardStats()
+    const { raw } = data
 
-    // Fetch additional data for enhancements
-    const [invoices, customers, items] = await Promise.all([
-      listRows<any>('Invoices'),
-      listRows<any>('Customers'),
-      listRows<any>('Items'),
-    ])
+    // v13.9: reuse arrays already fetched by getDashboardStats() instead of
+    // re-fetching Invoices/Customers/Items — avoids 3 extra Firestore reads.
+    const invoices = raw.invoices
+    const customers = raw.customers
+    const items = raw.items
 
     // === SALES TREND: Last 7 days ===
     const salesTrend: Array<{

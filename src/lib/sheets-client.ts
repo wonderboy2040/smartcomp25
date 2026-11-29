@@ -727,7 +727,7 @@ export async function saveShop(data: SheetRow): Promise<any> {
 }
 
 // ===== DASHBOARD =====
-export async function getDashboardStats(): Promise<any> {
+export async function getDashboardStats(): Promise<{ stats: any; raw: { invoices: any[]; customers: any[]; items: any[]; suppliers: any[]; quotations: any[]; payments: any[]; enquiries: any[]; jobs: any[]; servicePayments: any[] } }> {
   const cacheKey = 'dashboard:stats'
   const cached = getCached<any>(cacheKey)
   if (cached) return cached
@@ -834,6 +834,7 @@ export async function getDashboardStats(): Promise<any> {
 
   const data = {
     stats,
+    raw: { invoices, customers, items, suppliers, quotations, payments, enquiries, jobs, servicePayments },
     pendingInvoices: invoices.filter((i) => num(i.amountDue) > 0).slice(0, 10),
     recentInvoices: sortDesc(invoices, 'date').slice(0, 10),
     recentPayments: sortDesc(payments, 'date').slice(0, 10),
