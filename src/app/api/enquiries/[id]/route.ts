@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getRow, updateRow, deleteRow, listRows, createRow } from '@/lib/sheets-client'
+import { getRow, updateRow, deleteRow } from '@/lib/sheets-client'
 import { parseRateResponseAdvanced, buildEnquiryMessage, generateWhatsAppLink } from '@/lib/whatsapp'
 import { safeJsonParse } from '@/lib/utils'
 import { isCloudApiConfigured, sendTemplateMessage, sendTextMessage, normalizePhone } from '@/lib/whatsapp-cloud'
@@ -123,26 +123,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       if (!enquiry) return NextResponse.json({ error: 'Not found' }, { status: 404 })
       await updateRow('Enquiries', id, { status: 'sent', respondedAt: '', response: '', ratesJson: '[]' })
       return NextResponse.json({ success: true })
-    }
-
-    if (action === 'analytics') {
-      const allEnquiries = await listRows<any>('Enquiries')
-      const total = allEnquiries.length
-      const sent = allEnquiries.filter((e) => e.status === 'sent').length
-      const responded = allEnquiries.filter((e) => e.status === 'responded' || e.status === 'rate_updated').length
-      const failed = allEnquiries.filter((e) => e.status === 'failed').length
-      const rateUpdated = allEnquiries.filter((e) => e.status === 'rate_updated').length
-      const responseRate = total > 0 ? Math.round((responded / total) * 100) : 0
-      const avgResponseTime = allEnquiries
-        .filter((e) => e.respondedAt && e.sentAt)
-        .map((e) => new Date(e.respondedAt).getTime() - new Date(e.sentAt).getTime())
-      const avgHours = avgResponseTime.length > 0 ? Math.round(avgResponseTime.reduce((a, b) => a + b, 0) / avgResponseTime.length / (1000 * 60 * 60)) : 0
-
-      return NextResponse.json({
-        total, sent, responded, failed, rateUpdated,
-        responseRate, avgResponseTimeHours: avgHours,
-        conversionRate: total > 0 ? Math.round((rateUpdated / total) * 100) : 0,
-      })
     }
 
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 })

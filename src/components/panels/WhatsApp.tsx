@@ -1545,9 +1545,27 @@ function AnalyticsView() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    fetch('/api/enquiries/current/analytics')
-      .then(r => r.ok ? r.json() : Promise.reject())
-      .then(data => { setAnalytics(data); setLoading(false) })
+    // No dedicated analytics route exists — compute from the standard list
+    fetch('/api/enquiries?limit=200')
+      .then(r => r.ok ? r.json() : [])
+      .then(list => {
+        const all = Array.isArray(list) ? list : []
+        const responded = all.filter((e: any) => e.status === 'responded' || e.status === 'rate_updated').length
+        const failed = all.filter((e: any) => e.status === 'failed').length
+        const rateUpdated = all.filter((e: any) => e.status === 'rate_updated').length
+        const times = all.filter((e: any) => e.respondedAt && e.sentAt)
+          .map((e: any) => new Date(e.respondedAt).getTime() - new Date(e.sentAt).getTime())
+        setAnalytics({
+          total: all.length,
+          responded,
+          failed,
+          rateUpdated,
+          responseRate: all.length > 0 ? Math.round((responded / all.length) * 100) : 0,
+          conversionRate: all.length > 0 ? Math.round((rateUpdated / all.length) * 100) : 0,
+          avgResponseTimeHours: times.length > 0 ? Math.round(times.reduce((a, b) => a + b, 0) / times.length / 3600000) : 0,
+        })
+        setLoading(false)
+      })
       .catch(() => setLoading(false))
   }, [])
 

@@ -178,7 +178,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       const items: LineItem[] = partsUsed.map((p) => ({
         itemId: p.itemId,
         name: p.name || 'Part/Component',
-        quantity: Number(p.quantity) || 1,
+        quantity: Number(p.qty || p.quantity) || 1,
         rate: Number(p.sellPrice || p.sellingPrice || p.price) || 0,
         gstApplicable: false,
         gstRate: 0,

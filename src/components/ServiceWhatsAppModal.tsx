@@ -91,20 +91,38 @@ export function ServiceWhatsAppModal({ jobId, onClose }: Props) {
     //   3. User attaches the just-downloaded PDF — the pre-filled text rides
     //      along as the document caption → customer gets PDF + text together.
     // (If the WhatsApp Cloud API IS configured, it's fully automatic.)
-    if (type === 'invoice' || type === 'quotation') {
-      const isQuotation = type === 'quotation'
-      const jobTotal = isQuotation ? (jobServiceCharge + jobPartsTotalSell) : (Number(job.finalAmount) || Number(job.estimatedAmount) || 0)
-      const paid = isQuotation ? 0 : ((Number(job.paidAmount) || 0) + (Number(job.advanceAmount) || 0))
+    if (type === 'quotation') {
+      // Text-only quotation details (parts + service + total) — the job itself
+      // is not a Quotations row, so no PDF document exists to attach.
+      const qNo = `QT-${String(job.jobId || '').replace(/^SC/, '')}`
+      const partsLines = jobParts
+        .filter((p: any) => p?.name)
+        .map((p: any, i: number) => {
+          const qty = Number(p.qty || 1)
+          const price = Number(p.sellPrice || p.sellingPrice || p.price || 0)
+          return `${i + 1}. ${p.name} × ${qty} = ₹${(price * qty).toLocaleString('en-IN')}`
+        }).join('\n')
+      const grand = jobServiceCharge + jobPartsTotalSell
+      const msg = `*${bn}*\n\n📋 *SERVICE QUOTATION ${qNo}*\n\nRespected ${job.customerName ? String(job.customerName).split(/\s+/)[0] : 'Customer'},\n\n📱 *Device:* ${job.deviceType}${job.brandModel ? ' - ' + job.brandModel : ''}\n🔍 *Issue:* ${job.problemDesc || ''}\n\n🧾 *Parts:*\n${partsLines || '• (none)'}\n${jobServiceCharge > 0 ? `🔧 *Service Charge: ₹${jobServiceCharge.toLocaleString('en-IN')}*\n` : ''}━━━━━━━━━━━━━━\n*Total Estimate: ₹${grand.toLocaleString('en-IN')}*\n\nValid for 7 days.\n\n📞 ${shop?.phone || ''}\n📍 ${shop?.address || ''}\n\nThank you! 🙏`
+      window.open(buildWhatsAppLink(job.customerMobile, msg), '_blank')
+      toast({ title: 'Quotation opened in WhatsApp ✓', description: 'Parts + service details pre-filled — tap Send' })
+      onClose()
+      return
+    }
+
+    if (type === 'invoice') {
+      const jobTotal = Number(job.finalAmount) || Number(job.estimatedAmount) || 0
+      const paid = (Number(job.paidAmount) || 0) + (Number(job.advanceAmount) || 0)
       await shareWhatsAppPdf({
         docId: job.id,
-        docType: isQuotation ? 'quotation' : 'service',
+        docType: 'service',
         docNumber: String(job.jobId || ''),
         customerName: String(job.customerName || 'Walk-in Customer'),
         customerPhone: String(job.customerMobile || ''),
         customerGender: String(job.customerGender || '') || undefined,
         grandTotal: jobTotal,
         amountDue: Math.max(0, jobTotal - paid),
-        notes: isQuotation ? String(job.problemDesc || job.diagnosisNotes || '') : String(job.diagnosisNotes || job.notes || ''),
+        notes: String(job.diagnosisNotes || job.notes || ''),
         toast,
         gstMode: 'non-gst',
       })
