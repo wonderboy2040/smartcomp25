@@ -382,7 +382,15 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       if (body.sku !== undefined) updated.sku = String(body.sku || '')
       if (!updated.name) return NextResponse.json({ error: 'Part name is required' }, { status: 400 })
       parts[idx] = updated
-      await updateRow('Jobs', id, { partsUsedJson: JSON.stringify(parts) })
+      // Keep profit + final amount consistent — the same recomputation the
+      // generic 'update' action does when parts change.
+      const totals = getPartsTotals(parts)
+      const svcCharge = money(job?.serviceCharge)
+      await updateRow('Jobs', id, {
+        partsUsedJson: JSON.stringify(parts),
+        partsProfit: totals.profit,
+        finalAmount: money(svcCharge + totals.sell),
+      })
       return NextResponse.json({ success: true, partsUsed: parts })
     }
 
@@ -393,7 +401,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       const parts = normalizeParts(safeJsonParse<any[]>(job.partsUsedJson, []))
       if (idx < 0 || idx >= parts.length) return NextResponse.json({ error: 'Invalid part index' }, { status: 400 })
       parts.splice(idx, 1)
-      await updateRow('Jobs', id, { partsUsedJson: JSON.stringify(parts) })
+      const totals = getPartsTotals(parts)
+      const svcCharge = money(job?.serviceCharge)
+      await updateRow('Jobs', id, {
+        partsUsedJson: JSON.stringify(parts),
+        partsProfit: totals.profit,
+        finalAmount: money(svcCharge + totals.sell),
+      })
       return NextResponse.json({ success: true, partsUsed: parts })
     }
 
@@ -417,7 +431,14 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         notes: newNotes,
       })
       const ledger = getLedger(existing)
-      const allJobPayments = allPayments.filter((p) => String(p.jobId) === String(existing.jobId || existing.id) && String(p.id) !== paymentId)
+      // Exclude the 'Advance' row: job.paidAmount by design EXCLUDES the
+      // advance (tracked separately in ledger.advance). Summing it here would
+      // add the advance into paidAmount and understate the balance.
+      const allJobPayments = allPayments.filter((p) =>
+        String(p.jobId) === String(existing.jobId || existing.id) &&
+        String(p.id) !== paymentId &&
+        String(p.type || '').toLowerCase() !== 'advance'
+      )
       const recalculatedPaid = money(allJobPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0) + newAmount)
       const balanceAfter = money(Math.max(0, ledger.total - ledger.advance - recalculatedPaid))
       await updateRow('Jobs', id, {
@@ -438,7 +459,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       if (!payment) return NextResponse.json({ error: 'Payment not found' }, { status: 404 })
       await deleteRow('ServicePayments', paymentId)
       const ledger = getLedger(existing)
-      const remainingPayments = allPayments.filter((p) => String(p.jobId) === String(existing.jobId || existing.id) && String(p.id) !== paymentId)
+      // Same invariant as editPayment: exclude the 'Advance' row from the
+      // paidAmount recalculation.
+      const remainingPayments = allPayments.filter((p) =>
+        String(p.jobId) === String(existing.jobId || existing.id) &&
+        String(p.id) !== paymentId &&
+        String(p.type || '').toLowerCase() !== 'advance'
+      )
       const recalculatedPaid = money(remainingPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0))
       const balanceAfter = money(Math.max(0, ledger.total - ledger.advance - recalculatedPaid))
       await updateRow('Jobs', id, {
@@ -565,6 +592,18 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
           const existingSvc = money(existing?.serviceCharge)
           data.finalAmount = money(existingSvc + totals.sell)
         }
+      } else if (body.serviceCharge !== undefined) {
+        // Service charge changed without a parts payload: recompute final
+        // amount from the SAVED parts so the total stays consistent
+        // (previously finalAmount went stale when only serviceCharge was
+        // edited, e.g. from the New Job "Edit Info" dialog).
+        const existing = await getRow<any>('Jobs', id)
+        const parts = normalizeParts(safeJsonParse<any[]>(existing?.partsUsedJson, []))
+        const totals = getPartsTotals(parts)
+        const svc = money(body.serviceCharge)
+        data.serviceCharge = svc
+        data.serviceProfit = svc
+        data.finalAmount = money(svc + totals.sell)
       }
       const updated = await updateRow('Jobs', id, data)
       return NextResponse.json({ success: true, job: updated })
