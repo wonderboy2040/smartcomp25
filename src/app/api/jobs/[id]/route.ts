@@ -459,12 +459,43 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       const partsTotal = getPartsTotals(parts)
       const svcCharge = money(body?.serviceCharge ?? job?.serviceCharge ?? 0)
       const estimated = money(body?.estimatedAmount ?? job?.estimatedAmount ?? 0)
-      const quotationNumber = `QT-${String(job.jobId || '').replace(/^SC/, '')}`
+      const grandTotal = estimated > 0 ? estimated : money(svcCharge + partsTotal.sell)
+      const nowIso = new Date().toISOString()
+      const validDays = Number(body?.validDays) || 7
+      const validTill = new Date(Date.now() + validDays * 24 * 60 * 60 * 1000).toISOString()
+
+      // Build itemsJson so the Quotations panel preview/PDF shows each line:
+      //   - one row per part (name, qty, sellPrice)
+      //   - optional service labor row when serviceCharge > 0
+      const itemsJson = JSON.stringify([
+        ...parts.map((p) => ({
+          itemId: p.itemId,
+          name: p.name,
+          sku: p.sku || '',
+          quantity: p.qty,
+          rate: p.sellPrice,
+          gstApplicable: false,
+          gstRate: 0,
+        })),
+        ...(svcCharge > 0 ? [{
+          itemId: '',
+          name: `Service Labor: ${job.deviceType || 'Repair'} (${job.problemDesc || 'Service'})`,
+          sku: '',
+          quantity: 1,
+          rate: svcCharge,
+          gstApplicable: false,
+          gstRate: 0,
+        }] : []),
+      ])
+
       const quotation = {
-        quotationNumber,
+        // `number` is the field the Quotations panel + doc-data/pdf/html routes
+        // actually read for the visible quotation number. Set it here so the
+        // print / PDF / preview all render a correct number.
+        number: `QT-${String(job.jobId || '').replace(/^SC/, '')}`,
         jobId: String(job.jobId || id),
         customerName: String(job.customerName || ''),
-        customerMobile: String(job.customerMobile || ''),
+        customerPhone: String(job.customerMobile || ''),
         deviceType: String(job.deviceType || ''),
         brandModel: String(job.brandModel || ''),
         serialNumber: String(job.serialNumber || ''),
@@ -475,35 +506,27 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         partsCostTotal: partsTotal.cost,
         partsSellTotal: partsTotal.sell,
         serviceCharge: svcCharge,
-        estimatedAmount: estimated > 0 ? estimated : money(svcCharge + partsTotal.sell),
-        status: 'Quotation',
-        createdAt: new Date().toISOString(),
-        validDays: Number(body?.validDays) || 7,
-        // Build itemsJson so the Quotations panel preview/PDF shows each line:
-        //   - one row per part (name, qty, sellPrice)
-        //   - optional service labor row when serviceCharge > 0
-        itemsJson: JSON.stringify([
-          ...parts.map((p) => ({
-            itemId: p.itemId,
-            name: p.name,
-            sku: p.sku || '',
-            quantity: p.qty,
-            rate: p.sellPrice,
-            gstApplicable: false,
-            gstRate: 0,
-          })),
-          ...(svcCharge > 0 ? [{
-            itemId: '',
-            name: `Service Labor: ${job.deviceType || 'Repair'} (${job.problemDesc || 'Service'})`,
-            sku: '',
-            quantity: 1,
-            rate: svcCharge,
-            gstApplicable: false,
-            gstRate: 0,
-          }] : []),
-        ]),
+        estimatedAmount: grandTotal,
+        subtotal: partsTotal.sell,
+        discount: 0,
+        gstAmount: 0,
+        courierCharges: 0,
+        otherCharges: 0,
+        grandTotal,
+        status: 'draft',
+        date: nowIso,
+        validTill,
+        createdAt: nowIso,
+        validDays,
+        notes: `Service Job ${job.jobId || ''} — ${job.deviceType || 'Device'} repair quotation`,
+        // Preserve the full parts breakdown for service-specific consumers.
+        quotationJson: JSON.stringify({ parts, serviceCharge: svcCharge, partsCostTotal: partsTotal.cost, partsSellTotal: partsTotal.sell, estimatedAmount: grandTotal }),
+        // The field the Quotations panel actually renders + PDF/print routes
+        // actually read. Must be present and populated.
+        itemsJson,
       }
-      const saved = await createRow('Quotations', { ...quotation, quotationJson: JSON.stringify(quotation) })
+
+      const saved = await createRow('Quotations', quotation)
       return NextResponse.json({ success: true, quotation: { ...quotation, id: saved.id }, quotationId: saved.id })
     }
 
