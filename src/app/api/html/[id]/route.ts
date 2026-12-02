@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getRow, listRows } from '@/lib/sheets-client'
-import { computeInvoice, formatCurrency, numberToWords, type LineItem } from '@/lib/calc'
+import { computeInvoice, formatCurrency, numberToWords, normalizeQuotationRow, type LineItem } from '@/lib/calc'
 import { safeJsonParse } from '@/lib/utils'
 import QRCode from 'qrcode'
 
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         terms: shop.termsInvoice || '1. Goods once sold will not be taken back.\n2. Warranty as per manufacturer policies.',
       }
     } else if (type === 'quotation') {
-      const q = await getRow<any>('Quotations', id)
+      const q = normalizeQuotationRow(await getRow<any>('Quotations', id))
       if (!q) return new NextResponse('Quotation not found', { status: 404 })
       const items = safeJsonParse<any[]>(q.itemsJson, []) as LineItem[]
       const calc = computeInvoice(items, {

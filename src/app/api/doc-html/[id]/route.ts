@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getRow, listRows, isConfigured } from '@/lib/sheets-client'
 import { generateInvoiceHtml } from '@/lib/doc-html'
 import { loadProductImages } from '@/lib/productImages'
-import { computeInvoice, type LineItem } from '@/lib/calc'
+import { computeInvoice, type LineItem, normalizeQuotationRow } from '@/lib/calc'
 import { safeJsonParse } from '@/lib/utils'
 import { apiLimiter, writeLimiter, getClientIp } from '@/lib/rate-limit'
 import { execFile } from 'child_process'
@@ -216,7 +216,8 @@ export async function GET(
     }
 
     if (type === 'quotation') {
-      const q = row
+      // Backfill legacy service-job quotations before the print engine reads.
+      const q = normalizeQuotationRow(row)
 
       const items = safeJsonParse<any[]>(q.itemsJson, []) as LineItem[]
       const calc = computeInvoice(items, {
@@ -478,7 +479,8 @@ export async function POST(
         gstMode,
       }
     } else if (type === 'quotation') {
-      const q = row
+      // Backfill legacy service-job quotations (same as the GET branch).
+      const q = normalizeQuotationRow(row)
       const items = safeJsonParse<any[]>(q.itemsJson, []) as LineItem[]
       const calc = computeInvoice(items, {
         courierCharges: Number(q.courierCharges) || 0,

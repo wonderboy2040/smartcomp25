@@ -3,7 +3,7 @@ import { getRow, listRows, isConfigured } from '@/lib/sheets-client'
 import { sendPdfDocument, isCloudApiConfigured, normalizePhone } from '@/lib/whatsapp-cloud'
 import { generateInvoiceHtml } from '@/lib/doc-html'
 import { loadProductImages } from '@/lib/productImages'
-import { computeInvoice, type LineItem } from '@/lib/calc'
+import { computeInvoice, type LineItem, normalizeQuotationRow } from '@/lib/calc'
 import { safeJsonParse } from '@/lib/utils'
 import { apiLimiter, writeLimiter, getClientIp } from '@/lib/rate-limit'
 import { execFile } from 'child_process'
@@ -89,7 +89,11 @@ export async function POST(req: NextRequest) {
     const shopRows = await listRows<any>('Shop', { useCache: true })
     const shop = shopRows[0] || { name: 'Smart Computers' }
     const sheetName = docType === 'quotation' ? 'Quotations' : docType === 'service' ? 'Jobs' : 'Invoices'
-    const row = await getRow<any>(sheetName, String(docId))
+    // Legacy service-job quotations lack number/customerPhone/itemsJson —
+    // backfill them before the PDF engine reads the row.
+    const row = docType === 'quotation'
+      ? normalizeQuotationRow(await getRow<any>(sheetName, String(docId)))
+      : await getRow<any>(sheetName, String(docId))
     if (!row) return NextResponse.json({ error: 'Document not found' }, { status: 404 })
 
     const productImages = await loadProductImages()

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getRow, listRows, updateRow } from '@/lib/sheets-client'
-import { computeInvoice, type LineItem } from '@/lib/calc'
+import { computeInvoice, normalizeQuotationRow, type LineItem } from '@/lib/calc'
 import { safeJsonParse } from '@/lib/utils'
 import { generateShareToken, safeTokenCompare } from '@/lib/share-tokens'
 
@@ -103,8 +103,9 @@ export async function GET(req: NextRequest) {
       })
     }
 
-    // Quotation
-    const quotation = await getRow<any>('Quotations', id)
+    // Quotation — backfill legacy service-job rows (number/customerPhone/
+    // itemsJson) so shared links render correctly too.
+    const quotation = normalizeQuotationRow(await getRow<any>('Quotations', id))
     if (!quotation) {
       return NextResponse.json({ error: 'Quotation not found' }, { status: 404 })
     }

@@ -120,6 +120,55 @@ export function round2(n: number): number {
   return Math.round((Number(n) || 0) * 100) / 100
 }
 
+/**
+ * Read-side backfill for quotations created from service jobs.
+ *
+ * Service-job quotations created before v14 stored their data under the
+ * job's own field names: `quotationNumber`, `customerMobile`, `partsUsed`
+ * (an object array, not JSON), and `estimatedAmount`. The print/PDF/preview
+ * engines only read the standard quotation fields (`number`,
+ * `customerPhone`, `itemsJson`, `grandTotal`), so those older rows render
+ * with a blank number and zero amounts. This fills the standard fields from
+ * the legacy ones WITHOUT touching the stored row — every quotation read in
+ * a print path should run the row through this first.
+ */
+export function normalizeQuotationRow<T = any>(q: T): T {
+  if (!q || typeof q !== 'object') return q
+  const row = q as any
+  let parts: any[] = []
+  if (Array.isArray(row.partsUsed)) {
+    parts = row.partsUsed
+  } else if (row.partsUsedJson) {
+    try { parts = JSON.parse(String(row.partsUsedJson)) || [] } catch { parts = [] }
+  }
+  const itemsJson = row.itemsJson && String(row.itemsJson).trim()
+    ? String(row.itemsJson)
+    : JSON.stringify(parts.map((p: any) => ({
+      itemId: p?.itemId || '',
+      name: p?.name || 'Spare Part',
+      sku: p?.sku || '',
+      quantity: Number(p?.qty ?? p?.quantity) || 1,
+      rate: Number(p?.sellPrice ?? p?.sellingPrice ?? p?.price ?? 0),
+      costPrice: Number(p?.costPrice || 0),
+      gstApplicable: false,
+      gstRate: 0,
+    })))
+  let items: LineItem[] = []
+  try { items = JSON.parse(itemsJson) } catch { items = [] }
+  const grandTotal = row.grandTotal > 0
+    ? Number(row.grandTotal)
+    : (row.estimatedAmount > 0
+      ? Number(row.estimatedAmount)
+      : round2(items.reduce((s, i) => s + (Number(i.quantity) || 0) * (Number(i.rate) || 0), 0) + (Number(row.otherCharges) || 0)))
+  return {
+    ...row,
+    number: String(row.number || row.quotationNumber || (row.jobId ? `QT-${row.jobId}` : '')),
+    customerPhone: String(row.customerPhone || row.customerMobile || ''),
+    itemsJson,
+    grandTotal,
+  }
+}
+
 export function formatCurrency(amount: number, currency = 'INR'): string {
   const n = Number(amount) || 0
   if (currency === 'INR') {

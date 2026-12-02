@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getRow, listRows, isConfigured } from '@/lib/sheets-client'
 import { generateInvoicePdf } from '@/lib/pdf'
 import { loadProductImages } from '@/lib/productImages'
-import { computeInvoice, type LineItem } from '@/lib/calc'
+import { computeInvoice, type LineItem, normalizeQuotationRow } from '@/lib/calc'
 import { safeJsonParse } from '@/lib/utils'
 
 export const runtime = 'nodejs'
@@ -159,7 +159,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         gstMode,
       })
     } else if (type === 'quotation') {
-      const q = row
+      // Backfill legacy service-job quotations before the PDF engine reads.
+      const q = normalizeQuotationRow(row)
 
       const items = safeJsonParse<any[]>(q.itemsJson, []) as LineItem[]
       const { calc, roundOff } = applyStoredTotal(

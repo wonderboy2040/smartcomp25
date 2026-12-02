@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { listRows, createQuotationUltra, getRow } from '@/lib/sheets-client'
-import { computeInvoice, type LineItem } from '@/lib/calc'
+import { computeInvoice, normalizeQuotationRow, type LineItem } from '@/lib/calc'
 import { apiLimiter, writeLimiter, getClientIp } from '@/lib/rate-limit'
 
 export async function GET(req: NextRequest) {
@@ -41,22 +41,25 @@ export async function GET(req: NextRequest) {
     quotations.sort((a, b) => new Date(b.date || b.createdAt).getTime() - new Date(a.date || a.createdAt).getTime())
     quotations = quotations.slice(0, limit)
 
-    const result = quotations.map((q) => ({
-      ...q,
-      customer: {
-        id: q.customerId,
-        name: q.customerName,
-        phone: q.customerPhone,
-        gstNumber: q.customerGstin,
-        gender: genderMap.get(String(q.customerId)) || '',
-      },
-      subtotal: Number(q.subtotal) || 0,
-      gstAmount: Number(q.gstAmount) || 0,
-      courierCharges: Number(q.courierCharges) || 0,
-      otherCharges: Number(q.otherCharges) || 0,
-      discount: Number(q.discount) || 0,
-      grandTotal: Number(q.grandTotal) || 0,
-    }))
+    const result = quotations.map((q) => {
+      const nq = normalizeQuotationRow(q)
+      return {
+        ...nq,
+        customer: {
+          id: nq.customerId,
+          name: nq.customerName,
+          phone: nq.customerPhone,
+          gstNumber: nq.customerGstin,
+          gender: genderMap.get(String(nq.customerId)) || '',
+        },
+        subtotal: Number(nq.subtotal) || 0,
+        gstAmount: Number(nq.gstAmount) || 0,
+        courierCharges: Number(nq.courierCharges) || 0,
+        otherCharges: Number(nq.otherCharges) || 0,
+        discount: Number(nq.discount) || 0,
+        grandTotal: Number(nq.grandTotal) || 0,
+      }
+    })
 
     return NextResponse.json(result, {
       headers: {

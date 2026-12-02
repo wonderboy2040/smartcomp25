@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getRow, deleteRow, updateRow, createRow, listRows, bulkUpdate, convertQuotationToInvoice } from '@/lib/sheets-client'
-import { computeInvoice, nextInvoiceNumber, type LineItem } from '@/lib/calc'
+import { computeInvoice, nextInvoiceNumber, normalizeQuotationRow, type LineItem } from '@/lib/calc'
 import { safeJsonParse } from '@/lib/utils'
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
-    const q = await getRow<any>('Quotations', id)
+    const q = normalizeQuotationRow(await getRow<any>('Quotations', id))
     if (!q) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
     return NextResponse.json({

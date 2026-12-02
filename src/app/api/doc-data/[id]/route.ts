@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getRow, listRows } from '@/lib/sheets-client'
-import { computeInvoice, type LineItem } from '@/lib/calc'
+import { computeInvoice, type LineItem, normalizeQuotationRow } from '@/lib/calc'
 import { safeJsonParse } from '@/lib/utils'
 import { loadProductImages } from '@/lib/productImages'
 import QRCode from 'qrcode'
@@ -127,7 +127,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         paymentStatus: String(invoice.paymentStatus || 'unpaid'),
       }
     } else if (type === 'quotation') {
-      const q = row
+      // Backfill legacy service-job quotations (number/customerPhone/
+      // itemsJson missing) before the print engine reads them.
+      const q = normalizeQuotationRow(row)
 
       const items = safeJsonParse<any[]>(q.itemsJson, []) as LineItem[]
       const calc = computeInvoice(items, {
