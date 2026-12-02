@@ -627,7 +627,7 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
     if (!editPartForm.name.trim()) { toast({ title: 'Part name required', variant: 'destructive' }); return }
     setSaving(true)
     try {
-      await apiPut(`/api/jobs/${job.id}`, {
+      const res: any = await apiPut(`/api/jobs/${job.id}`, {
         action: 'updatePart',
         index: editingPartIndex,
         name: editPartForm.name,
@@ -637,7 +637,12 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
       })
       toast({ title: 'Part updated ✓' })
       setEditingPartIndex(null)
-      onUpdated()
+      // Sync local parts from the server and refresh the list in the
+      // background — but do NOT call onUpdated() here: that closes this
+      // dialog, silently dropping any locally-added parts not yet saved
+      // via "Save Parts & Charges".
+      if (Array.isArray(res?.partsUsed)) setPartsUsed(res.partsUsed)
+      invalidate('/api/jobs')
     } catch (e: any) {
       toast({ title: 'Error updating part', description: e.message, variant: 'destructive' })
     } finally { setSaving(false) }
@@ -647,10 +652,16 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
     if (!confirm('Delete this payment record? This will recalculate the balance.')) return
     setSaving(true)
     try {
-      await apiPut(`/api/jobs/${job.id}`, { action: 'deletePayment', paymentId })
-      toast({ title: 'Payment deleted ✓' })
+      const res: any = await apiPut(`/api/jobs/${job.id}`, { action: 'deletePayment', paymentId })
+      toast({ title: 'Payment deleted ✓', description: res?.balanceDue ? `Balance: Rs.${res.balanceDue}` : undefined })
       setEditingPaymentId(null)
-      onUpdated()
+      // Refresh the payment list in place — onUpdated() would close this
+      // dialog and silently drop unsaved local parts.
+      fetch('/api/service-payments?limit=200')
+        .then(r => r.ok ? r.json() : { payments: [] })
+        .then(data => setJobPayments((data.payments || []).filter((p: any) => String(p.jobId) === String(job.jobId || job.id))))
+        .catch(() => {})
+      invalidate('/api/jobs')
     } catch (e: any) {
       toast({ title: 'Error', description: e.message, variant: 'destructive' })
     } finally { setSaving(false) }
@@ -663,15 +674,21 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
     }
     setSaving(true)
     try {
-      const res = await apiPut(`/api/jobs/${job.id}`, {
+      const res: any = await apiPut(`/api/jobs/${job.id}`, {
         action: 'editPayment',
         paymentId,
         amount: Number(editPaymentForm.amount),
         mode: editPaymentForm.mode,
       })
-      toast({ title: 'Payment updated ✓', description: `New balance: Rs.${res.balanceDue}` })
+      toast({ title: 'Payment updated ✓', description: `New balance: Rs.${res?.balanceDue ?? ''}` })
       setEditingPaymentId(null)
-      onUpdated()
+      // Refresh in place — onUpdated() would close this dialog and drop
+      // unsaved local parts.
+      fetch('/api/service-payments?limit=200')
+        .then(r => r.ok ? r.json() : { payments: [] })
+        .then(data => setJobPayments((data.payments || []).filter((p: any) => String(p.jobId) === String(job.jobId || job.id))))
+        .catch(() => {})
+      invalidate('/api/jobs')
     } catch (e: any) {
       toast({ title: 'Error updating payment', description: e.message, variant: 'destructive' })
     } finally { setSaving(false) }
@@ -688,8 +705,13 @@ function JobDetailDialog({ job, onClose, onUpdated, onOpenInvoice, onOpenWhatsAp
       await apiPut(`/api/jobs/${job.id}`, { action: 'recordPayment', amount: amt, mode: quickPayMode })
       toast({ title: 'Payment recorded ✓', description: `Rs.${amt} via ${quickPayMode}` })
       setQuickPayAmount('')
+      // Refresh the payment list in place instead of onUpdated(): the dialog
+      // must stay open so locally-added (unsaved) parts are not dropped.
+      fetch('/api/service-payments?limit=200')
+        .then(r => r.ok ? r.json() : { payments: [] })
+        .then(data => setJobPayments((data.payments || []).filter((p: any) => String(p.jobId) === String(job.jobId || job.id))))
+        .catch(() => {})
       invalidate('/api/jobs')
-      onUpdated()
     } catch (e: any) {
       toast({ title: 'Error', description: e.message, variant: 'destructive' })
     } finally { setSaving(false) }

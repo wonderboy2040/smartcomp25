@@ -586,7 +586,12 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         if (svcCharge !== undefined) {
           data.serviceCharge = svcCharge
           data.serviceProfit = svcCharge
-          data.finalAmount = money(svcCharge + totals.sell)
+          // Honor an explicit final amount from the caller (user-typed total
+          // in the job dialog); only fall back to the computed total when
+          // none was supplied.
+          data.finalAmount = body.finalAmount !== undefined && Number(body.finalAmount) > 0
+            ? money(body.finalAmount)
+            : money(svcCharge + totals.sell)
         } else {
           const existing = await getRow<any>('Jobs', id)
           const existingSvc = money(existing?.serviceCharge)
